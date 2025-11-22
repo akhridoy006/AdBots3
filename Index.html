@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>PROJECT_NAME - Watch & Earn</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+<!-- Telegram WebApp -->
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+
+<!-- Firebase -->
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+
+<style>
+*{margin:0;padding:0;box-sizing:border-box;font-family:Arial, sans-serif;}
+body{background:#f2f5f8;color:#222;padding:10px;}
+.card{background:#fff;border-radius:15px;padding:15px;margin-bottom:15px;box-shadow:0 6px 15px rgba(0,0,0,0.1);}
+.btn{padding:12px;border-radius:12px;border:none;width:100%;font-size:16px;margin-top:8px;background:#007bff;color:#fff;}
+.nav{display:flex;justify-content:space-around;position:fixed;bottom:0;left:0;width:100%;background:#fff;padding:10px;border-top:1px solid #ccc;}
+.nav button{background:none;border:none;font-size:15px;}
+.hidden{display:none;}
+input,select{width:100%;padding:10px;border-radius:10px;border:1px solid #ccc;margin-top:8px;}
+</style>
+</head>
+
+<body>
+
+<!-- NAVIGATION -->
+<div class="nav">
+    <button onclick="showPage('home')">Home</button>
+    <button onclick="showPage('refer')">Refer</button>
+    <button onclick="showPage('tasks')">Tasks</button>
+    <button onclick="showPage('support')">Support</button>
+    <button onclick="showPage('account')">Account</button>
+</div>
+
+<!-- HOME PAGE -->
+<div id="home" class="page">
+    <div class="card">
+        <h2>Welcome <span id="userName"></span></h2>
+        <img id="userPhoto" width="60" style="border-radius:50%;margin-top:10px;">
+        <p>ID: <span id="userId"></span></p>
+        <p>Balance: <b><span id="balance">0</span></b></p>
+        <p>Daily Ads Left: <span id="dailyAdsLeft"></span></p>
+        <button class="btn" onclick="watchAd()">Watch Ad Now</button>
+        <button class="btn" onclick="openMainChannel()">Join Main Channel</button>
+    </div>
+
+    <div class="card">
+        <h3>Ad Section</h3>
+        <div id="monetagAd"></div>
+    </div>
+</div>
+
+<!-- REFER PAGE -->
+<div id="refer" class="page hidden">
+    <div class="card">
+        <h2>Your Referral Link</h2>
+        <p id="refLink"></p>
+        <button class="btn" onclick="copyRef()">Copy Link</button>
+        <button class="btn" onclick="forwardRef()">Forward Link</button>
+    </div>
+
+    <div class="card">
+        <h3>Total Referrals: <span id="totalRef"></span></h3>
+        <ul id="refList"></ul>
+    </div>
+</div>
+
+<!-- TASK PAGE -->
+<div id="tasks" class="page hidden">
+    <div class="card">
+        <h2>Tasks</h2>
+        <button class="btn" onclick="verifyTask(1)">Task 1: Join Channel</button>
+        <button class="btn" onclick="verifyTask(2)">Task 2: Join Second Channel</button>
+        <button class="btn" onclick="verifyTask(3)">Task 3: Join YouTube</button>
+    </div>
+</div>
+
+<!-- SUPPORT PAGE -->
+<div id="support" class="page hidden">
+    <div class="card">
+        <h2>Support</h2>
+        <button class="btn" onclick="openSupport()">Contact Support</button>
+    </div>
+</div>
+
+<!-- ACCOUNT PAGE -->
+<div id="account" class="page hidden">
+    <div class="card">
+        <h3>Earnings Summary</h3>
+        <p>Total Earned: <span id="totalEarn"></span></p>
+        <p>Total Ads Watched: <span id="totalAds"></span></p>
+        <p>Total Referrals: <span id="accRefs"></span></p>
+        <p>Balance: <span id="accBal"></span></p>
+    </div>
+
+    <div class="card">
+        <h3>Withdraw</h3>
+        <select id="method"></select>
+        <input id="accNo" placeholder="Account Number" />
+        <input id="amount" placeholder="Amount" type="number" />
+        <button class="btn" onclick="withdraw()">Withdraw Now</button>
+    </div>
+</div>
+
+<script>
+/* ============================
+   CONFIG (REPLACE THESE)
+============================ */
+const CONFIG = {
+    TELEGRAM_BOT_TOKEN: "",
+    TELEGRAM_BOT_USERNAME: "",
+    FIREBASE_API_KEY: "",
+    FIREBASE_PROJECT_ID: "",
+    REFER_BASE_URL: "",
+    MONETAG_ZONE_ID: "",
+    DAILY_AD_LIMIT: 20,
+    COOL_DOWN_SECONDS: 20,
+    WATCH_REWARD: 0.10,
+    REFER_REWARD: 0.20,
+    TASK_REWARD_1: 0.20,
+    TASK_REWARD_2: 0.20,
+    TASK_REWARD_3: 0.30,
+    SUPPORT_LINK: "https://t.me/ExampleSupport",
+    ADMIN_TELEGRAM_ID: "",
+    MIN_WITHDRAW_AMOUNT: 100,
+    MIN_REFER_REQUIRED_FOR_WITHDRAW: 1,
+    WITHDRAW_METHODS: ["Bkash","Nagad","Paypal"],
+    IP_RESTRICTION_ENABLED: true
+};
+
+/* ============================
+   INITIALIZE FIREBASE
+============================ */
+firebase.initializeApp({
+    apiKey: CONFIG.FIREBASE_API_KEY,
+    authDomain: CONFIG.FIREBASE_PROJECT_ID + ".firebaseapp.com",
+    projectId: CONFIG.FIREBASE_PROJECT_ID
+});
+const db = firebase.firestore();
+
+/* ============================
+   TELEGRAM INIT
+============================ */
+const tg = window.Telegram.WebApp;
+tg.expand();
+
+let user = tg.initDataUnsafe.user;
+let userId = user.id;
+
+/* ============================
+   FIREBASE CUSTOM AUTH
+============================ */
+firebase.auth().signInAnonymously().then(async () => {
+    await db.collection("users").doc(userId.toString()).set({
+        name: user.first_name,
+        photo: user.photo_url || "",
+        balance: 0,
+        adsWatched: 0,
+        referrals: 0,
+        totalEarn: 0
+    }, { merge: true });
+
+    loadUser();
+    loadReferralInfo();
+});
+
+/* ============================
+   LOAD USER DASHBOARD
+============================ */
+async function loadUser(){
+    let doc = await db.collection("users").doc(userId.toString()).get();
+    let d = doc.data();
+    userName.innerHTML = d.name;
+    userPhoto.src = d.photo;
+    userIdElem = document.getElementById("userId").innerHTML = userId;
+    balance.innerHTML = d.balance.toFixed(2);
+    dailyAdsLeft.innerHTML = CONFIG.DAILY_AD_LIMIT - (d.adsWatched || 0);
+
+    loadAccountPage(d);
+}
+
+/* ============================
+   MONETAG AD
+============================ */
+document.getElementById("monetagAd").innerHTML =
+    `<script src="https://monetag.com/ads.js?zone=${CONFIG.MONETAG_ZONE_ID}"></`+"script>";
+
+/* ============================
+   WATCH AD
+============================ */
+async function watchAd(){
+    let doc = await db.collection("users").doc(userId.toString()).get();
+    let d = doc.data();
+
+    if(d.adsWatched >= CONFIG.DAILY_AD_LIMIT){
+        alert("Daily Limit Reached");
+        return;
+    }
+
+    alert("Ad playing... Wait " + CONFIG.COOL_DOWN_SECONDS + " seconds");
+
+    setTimeout(async ()=>{
+        await db.collection("users").doc(userId.toString()).update({
+            adsWatched: (d.adsWatched || 0) + 1,
+            balance: d.balance + CONFIG.WATCH_REWARD,
+            totalEarn: d.totalEarn + CONFIG.WATCH_REWARD
+        });
+        alert("Ad Completed! Reward added.");
+        loadUser();
+    }, CONFIG.COOL_DOWN_SECONDS*1000);
+}
+
+/* ============================
+   REFERRAL SYSTEM
+============================ */
+function loadReferralInfo(){
+    let link = CONFIG.REFER_BASE_URL + userId;
+    refLink.innerHTML = link;
+}
+
+function copyRef(){
+    navigator.clipboard.writeText(refLink.innerHTML);
+    alert("Copied!");
+}
+
+function forwardRef(){
+    tg.shareURL(refLink.innerHTML);
+}
+
+/* ============================
+   TASK SYSTEM
+============================ */
+async function verifyTask(t){
+    let reward = t==1?CONFIG.TASK_REWARD_1:
+                 t==2?CONFIG.TASK_REWARD_2:
+                 CONFIG.TASK_REWARD_3;
+
+    await db.collection("users").doc(userId.toString()).update({
+        balance: firebase.firestore.FieldValue.increment(reward),
+        totalEarn: firebase.firestore.FieldValue.increment(reward)
+    });
+
+    alert("Task Completed! Reward Added.");
+    loadUser();
+}
+
+/* ============================
+   SUPPORT
+============================ */
+function openSupport(){
+    tg.openTelegramLink(CONFIG.SUPPORT_LINK);
+}
+
+/* ============================
+   ACCOUNT PAGE
+============================ */
+function loadAccountPage(d){
+    totalEarn.innerHTML = d.totalEarn.toFixed(2);
+    totalAds.innerHTML = d.adsWatched;
+    accRefs.innerHTML = d.referrals;
+    accBal.innerHTML = d.balance.toFixed(2);
+    let m = "";
+    CONFIG.WITHDRAW_METHODS.forEach(x=> m+= `<option>${x}</option>`);
+    method.innerHTML = m;
+}
+
+/* ============================
+   WITHDRAW SYSTEM
+============================ */
+async function withdraw(){
+    let m = method.value;
+    let acc = accNo.value;
+    let amt = Number(amount.value);
+
+    let doc = await db.collection("users").doc(userId.toString()).get();
+    let d = doc.data();
+
+    if(amt < CONFIG.MIN_WITHDRAW_AMOUNT){
+        alert("Minimum withdrawal is " + CONFIG.MIN_WITHDRAW_AMOUNT);
+        return;
+    }
+    if(d.referrals < CONFIG.MIN_REFER_REQUIRED_FOR_WITHDRAW){
+        alert("You need more referrals to withdraw.");
+        return;
+    }
+    if(amt > d.balance){
+        alert("Not enough balance.");
+        return;
+    }
+
+    await db.collection("withdrawals").add({
+        user: userId,
+        method: m,
+        account: acc,
+        amount: amt,
+        status: "Pending",
+        time: Date.now()
+    });
+
+    await db.collection("users").doc(userId.toString()).update({
+        balance: d.balance - amt
+    });
+
+    alert("Withdrawal Request Submitted!");
+}
+
+/* ============================
+   NAVIGATION
+============================ */
+function showPage(p){
+    document.querySelectorAll('.page').forEach(e=>e.classList.add('hidden'));
+    document.getElementById(p).classList.remove('hidden');
+}
+</script>
+
+</body>
+</html>
